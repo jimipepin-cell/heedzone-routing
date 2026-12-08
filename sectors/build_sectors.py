@@ -228,13 +228,28 @@ def build_country(iso3, iso2):
 
 # ------------------------------------------------------------------------------------------------ United States
 
+# The Census files are uploaded once to the release "census-src" of this repository by the Heedzone zones kit,
+# downloaded from the owner's own computer (www2.census.gov does not serve some data centres). Fallback: www2.
+_REPO = os.environ.get('GITHUB_REPOSITORY', '')
+CENSUS_SRC = os.environ.get('CENSUS_SRC_URL') or (f'https://github.com/{_REPO}/releases/download/census-src' if _REPO else '')
+
+
 def census_layer(name):
     z = os.path.join(WORK, name + '.zip')
-    if not os.path.exists(z) and get(f'https://www2.census.gov/geo/tiger/GENZ{CENSUS_YEAR}/shp/{name}.zip', z) is None:
-        raise RuntimeError(f'Census file not found: {name}.zip')
+    if not (os.path.exists(z) and zipfile.is_zipfile(z)):
+        urls = ([f'{CENSUS_SRC}/{name}.zip'] if CENSUS_SRC else []) + [f'https://www2.census.gov/geo/tiger/GENZ{CENSUS_YEAR}/shp/{name}.zip']
+        for url in urls:
+            try:
+                if get(url, z, tries=3) is not None and zipfile.is_zipfile(z):
+                    break
+            except Exception as e:
+                log(f'   {url}: {e}')
+            if os.path.exists(z):
+                os.remove(z)
+        if not (os.path.exists(z) and zipfile.is_zipfile(z)):
+            raise RuntimeError(f'Census file missing: {name}.zip (send the Census files with the Heedzone zones kit)')
     zf = zipfile.ZipFile(z)
-    shp = io.BytesIO(zf.read(name + '.shp')); dbf = io.BytesIO(zf.read(name + '.dbf'))
-    rd = shapefile.Reader(shp=shp, dbf=dbf)
+    rd = shapefile.Reader(shp=io.BytesIO(zf.read(name + '.shp')), dbf=io.BytesIO(zf.read(name + '.dbf')))
     for sr in rd.iterShapeRecords():
         yield sr.record.as_dict(), sr.shape.__geo_interface__
 
