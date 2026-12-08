@@ -1,0 +1,5 @@
+# OpenStreetMap extracts (Geofabrik) turned into Heedzone routing data. One URL per line.
+https://download.geofabrik.de/south-america/brazil-latest.osm.pbf
+https://download.geofabrik.de/south-america/colombia-latest.osm.pbf
+# Test area (Dordogne / Sarlat) so that on-phone routing can be tried before launch. Remove at launch.
+https://download.geofabrik.de/europe/france/aquitaine-latest.osm.pbf

@@ -1,0 +1,56 @@
+name: Heedzone - donnees de route (Valhalla)
+# Builds the routing data used by the Heedzone app to compute routes ON THE PHONE (no routing server).
+# Free: public repository, GitHub-hosted runner, files published as GitHub releases.
+on:
+  schedule:
+    - cron: '17 3 1 * *'        # every month, on the 1st
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/tiles.yml'
+      - 'pack.py'
+      - 'publish.sh'
+      - 'regions.txt'
+permissions:
+  contents: write
+concurrency:
+  group: tiles
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Place disque
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/.ghcup || true
+          sudo docker image prune -af || true
+          df -h /
+      - name: Telechargement OpenStreetMap
+        run: |
+          mkdir -p work
+          grep -v '^#' regions.txt | grep -v '^\s*$' | while read -r url; do
+            echo "-> $url"; curl -fL --retry 5 --retry-delay 20 -o "work/$(basename "$url")" "$url"
+          done
+          ls -la work
+      - name: Construction Valhalla
+        run: |
+          # same engine version as the app (valhalla-mobile 0.6.6 = Valhalla 3.9.2)
+          IMG=ghcr.io/valhalla/valhalla:3.9.2
+          docker pull "$IMG" || { IMG=ghcr.io/valhalla/valhalla:3.9.3; docker pull "$IMG"; }
+          echo "IMG=$IMG" >> "$GITHUB_ENV"
+          PBFS=$(cd work && ls *.osm.pbf | sed 's#^#/data/#' | tr '\n' ' ')
+          docker run --rm --entrypoint /bin/bash -v "$PWD/work:/data" "$IMG" -c "set -e
+            valhalla_build_config --mjolnir-tile-dir /data/tiles --mjolnir-admin /data/admins.sqlite > /data/valhalla.json
+            valhalla_build_admins -c /data/valhalla.json $PBFS
+            valhalla_build_tiles -c /data/valhalla.json $PBFS"
+          sudo rm -f work/*.osm.pbf
+          sudo du -sh work/tiles
+          df -h /
+      - name: Decoupage en cases de 1 degre
+        run: sudo python3 pack.py work/tiles out "${{ github.repository }}" "$IMG"
+      - name: Publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash publish.sh
