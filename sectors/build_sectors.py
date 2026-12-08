@@ -251,7 +251,14 @@ def census_layer(name):
     zf = zipfile.ZipFile(z)
     rd = shapefile.Reader(shp=io.BytesIO(zf.read(name + '.shp')), dbf=io.BytesIO(zf.read(name + '.dbf')))
     for sr in rd.iterShapeRecords():
-        yield sr.record.as_dict(), sr.shape.__geo_interface__
+        if sr.shape.shapeType == shapefile.NULL or not sr.shape.points:
+            continue   # a record without geometry (it exists in some Census files): skipped, not fatal
+        try:
+            gi = sr.shape.__geo_interface__
+        except Exception as e:
+            log(f'   {name}: unreadable shape skipped ({e})')
+            continue
+        yield sr.record.as_dict(), gi
 
 
 def acs(params):
@@ -309,7 +316,7 @@ def build_us():
             layer = list(census_layer(f'cb_{CENSUS_YEAR}_{fp}_tract_500k'))
         except Exception as e:
             log(f'   US {fp}: tracts skipped ({e})')
-            missing.append(fp)
+            missing.append(f'{fp} ({type(e).__name__}: {str(e)[:120]})')
             continue
         for rec, gi in layer:
             geo = rec.get('GEOID') or (fp + rec['COUNTYFP'] + rec['TRACTCE'])
@@ -367,8 +374,7 @@ def main():
         if not rows:
             continue
         if info.get('tracts_missing_states'):
-            manifest['failed'].append({'iso3': iso3, 'reason': 'tracts missing for state FIPS ' + ','.join(info['tracts_missing_states'])
-                                       + ' (Census file not sent: run the zones kit again)'})
+            manifest['failed'].append({'iso3': iso3, 'reason': 'tracts missing for state FIPS ' + '; '.join(info['tracts_missing_states'])})
         name, size = write(iso2, rows)
         manifest['countries'].append({'iso2': iso2, 'iso3': iso3, 'file': name, 'bytes': size, 'zones': len(rows), **info})
         log(f'   {iso3}: {len(rows)} zones, {size // 1024} KB')
