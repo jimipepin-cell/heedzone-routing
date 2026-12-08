@@ -31,6 +31,8 @@ jobs:
       - name: Outils
         run: pip install -r sectors/requirements.txt
       - name: Construction des zones
+        env:
+          CENSUS_API_KEY: ${{ secrets.CENSUS_API_KEY }}   # optional (free key from api.census.gov), avoids the daily limit
         run: python3 sectors/build_sectors.py out work "${{ github.event.inputs.only }}"
       - name: Publication
         env:

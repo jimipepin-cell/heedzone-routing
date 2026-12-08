@@ -230,8 +230,8 @@ def build_country(iso3, iso2):
 
 def census_layer(name):
     z = os.path.join(WORK, name + '.zip')
-    if not os.path.exists(z):
-        get(f'https://www2.census.gov/geo/tiger/GENZ{CENSUS_YEAR}/shp/{name}.zip', z)
+    if not os.path.exists(z) and get(f'https://www2.census.gov/geo/tiger/GENZ{CENSUS_YEAR}/shp/{name}.zip', z) is None:
+        raise RuntimeError(f'Census file not found: {name}.zip')
     zf = zipfile.ZipFile(z)
     shp = io.BytesIO(zf.read(name + '.shp')); dbf = io.BytesIO(zf.read(name + '.dbf'))
     rd = shapefile.Reader(shp=shp, dbf=dbf)
@@ -244,7 +244,13 @@ def acs(params):
     key = os.environ.get('CENSUS_API_KEY', '')
     if key:
         url += '&key=' + key
-    j = get(url, timeout=120).json()
+    r = get(url, timeout=120)
+    if r is None:
+        raise RuntimeError(f'ACS 404 {url.split("&key=")[0]}')
+    try:
+        j = r.json()
+    except Exception:
+        raise RuntimeError('ACS answer is not JSON: ' + r.text[:160].replace('\n', ' '))
     head, rows = j[0], j[1:]
     ip = head.index('B01003_001E')
     out = {}
@@ -308,16 +314,27 @@ def main():
     manifest = {'version': version, 'built_at': datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
                 'notes': 'Heedzone network-coverage sectors. Boundaries: geoBoundaries (licence per country below) and '
                          'US Census; population: WorldPop 2020 (CC BY 4.0) and US Census ACS.', 'countries': []}
+    manifest['failed'] = []
     todo = [('USA', 'US')] + sorted(AMERICAS.items())
     for iso3, iso2 in todo:
         if ONLY and iso3 not in ONLY and iso2 not in ONLY:
             continue
         log(f'== {iso3}')
+        res = None
         try:
             res = build_us() if iso3 == 'USA' else build_country(iso3, iso2)
+            if not res and iso3 != 'USA':
+                manifest['failed'].append({'iso3': iso3, 'reason': 'no boundaries published by geoBoundaries'})
         except Exception as e:
             log(f'!! {iso3} failed: {e}')
-            continue
+            manifest['failed'].append({'iso3': iso3, 'reason': f'{type(e).__name__}: {e}'[:300]})
+            if iso3 == 'USA':   # US Census unreachable: same method as every other country (states, counties)
+                try:
+                    log('   USA: fallback geoBoundaries + WorldPop')
+                    res = build_country('USA', 'US')
+                except Exception as e2:
+                    log(f'!! USA fallback failed: {e2}')
+                    manifest['failed'].append({'iso3': 'USA', 'reason': f'fallback {type(e2).__name__}: {e2}'[:300]})
         if not res:
             continue
         rows, info = res
