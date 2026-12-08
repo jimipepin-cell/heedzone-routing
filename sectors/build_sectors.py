@@ -301,9 +301,17 @@ def build_us():
         rows.append({'id': f'US-C-{geo}', 'level': 'county', 'parent': f'US-S-{fp}',
                      'name': (rec.get('NAMELSAD') or rec['NAME']) + ', ' + states[fp], 'pop': cpop.get(geo),
                      'src': src, 'year': yr, 'box': box(g), 'geom': coords(g, 'county')}); counts['county'] += 1
+    missing = []
     for fp in sorted(states):
-        tpop = acs(f'for=tract:*&in=state:{fp}&in=county:*')
-        for rec, gi in census_layer(f'cb_{CENSUS_YEAR}_{fp}_tract_500k'):
+        # a missing tract file only loses that state's tracts (its state and counties stay), never the whole country
+        try:
+            tpop = acs(f'for=tract:*&in=state:{fp}&in=county:*')
+            layer = list(census_layer(f'cb_{CENSUS_YEAR}_{fp}_tract_500k'))
+        except Exception as e:
+            log(f'   US {fp}: tracts skipped ({e})')
+            missing.append(fp)
+            continue
+        for rec, gi in layer:
             geo = rec.get('GEOID') or (fp + rec['COUNTYFP'] + rec['TRACTCE'])
             g = clean(shape(gi))
             if g is None:
@@ -312,8 +320,11 @@ def build_us():
             rows.append({'id': f'US-T-{geo}', 'level': 'tract', 'parent': f'US-C-{fp}{rec["COUNTYFP"]}', 'name': name[:160],
                          'pop': tpop.get(geo), 'src': src, 'year': yr, 'box': box(g), 'geom': coords(g, 'tract')}); counts['tract'] += 1
         log(f'   US {fp}: {counts["tract"]} tracts so far')
-    return rows, {'boundary_source': f'US Census Bureau cartographic boundaries {CENSUS_YEAR}', 'boundary_license': 'Public domain',
-                  'population_source': f'US Census ACS 5-year {CENSUS_YEAR} (public domain)', **counts}
+    info = {'boundary_source': f'US Census Bureau cartographic boundaries {CENSUS_YEAR}', 'boundary_license': 'Public domain',
+            'population_source': f'US Census ACS 5-year {CENSUS_YEAR} (public domain)', **counts}
+    if missing:
+        info['tracts_missing_states'] = missing
+    return rows, info
 
 
 def write(iso2, rows):
@@ -355,6 +366,9 @@ def main():
         rows, info = res
         if not rows:
             continue
+        if info.get('tracts_missing_states'):
+            manifest['failed'].append({'iso3': iso3, 'reason': 'tracts missing for state FIPS ' + ','.join(info['tracts_missing_states'])
+                                       + ' (Census file not sent: run the zones kit again)'})
         name, size = write(iso2, rows)
         manifest['countries'].append({'iso2': iso2, 'iso3': iso3, 'file': name, 'bytes': size, 'zones': len(rows), **info})
         log(f'   {iso3}: {len(rows)} zones, {size // 1024} KB')
